@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Rectangular Billiard: Period-4 (Original vs Unfolded)</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+    body { margin: 0; padding: 20px; background: #fafafa; color: #111; }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    h1 { font-size: 18px; margin: 0 0 10px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .card {
+      background: #fff; border: 1px solid #e6e6e6; border-radius: 12px;
+      padding: 10px 10px 12px; box-shadow: 0 1px 0 rgba(0,0,0,.03);
+    }
+    .title { font-size: 14px; margin: 0 0 8px; color: #333; }
+    canvas { width: 100%; height: auto; display: block; border-radius: 10px; background: #fff; }
+    .meta { margin-top: 12px; font-size: 13px; color: #444; }
+    code { background: #f1f1f1; padding: 2px 6px; border-radius: 6px; }
+    .small { font-size: 12px; color: #666; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Rectangular billiard: period-4 orbit (Original vs Unfolded)</h1>
+
+    <div class="row">
+      <div class="card">
+        <div class="title">Original</div>
+        <canvas id="cLeft" width="520" height="280"></canvas>
+      </div>
+      <div class="card">
+        <div class="title">Unfolded (tiles appear)</div>
+        <canvas id="cRight" width="520" height="280"></canvas>
+      </div>
+    </div>
+
+    <div class="meta">
+      Parameters: <code>a=2</code>, <code>b=1</code>, start <code>(a/4,0)</code>, direction <code>(a,b)</code>, hits <code>4</code>.
+      <div class="small">Tip: if your browser blocks autoplay, click anywhere on the page.</div>
+      <div id="status" class="small"></div>
+    </div>
+  </div>
+
+<script>
+/* =======================
+   Helpers (JS version)
+   ======================= */
+function norm(v){ return Math.hypot(v[0], v[1]); }
+function unit(v){
+  const L = norm(v);
+  return L === 0 ? [0,0] : [v[0]/L, v[1]/L];
+}
+function simulateRectHits(a, b, p0, v0, maxHits=4, eps=1e-12){
+  let p = [p0[0], p0[1]];
+  let v = unit(v0);
+  const pts = [[p[0], p[1]]];
+  const sides = [];
+
+  for(let k=0; k<maxHits; k++){
+    let tx = Infinity, ty = Infinity;
+
+    if(v[0] > 0) tx = (a - p[0]) / v[0];
+    else if(v[0] < 0) tx = (0 - p[0]) / v[0];
+
+    if(v[1] > 0) ty = (b - p[1]) / v[1];
+    else if(v[1] < 0) ty = (0 - p[1]) / v[1];
+
+    const dt = Math.min(tx, ty);
+    if(!Number.isFinite(dt) || dt < eps) break;
+
+    p = [p[0] + v[0]*dt, p[1] + v[1]*dt];
+
+    let side;
+    if(Math.abs(tx - ty) < 1e-10){
+      side = "corner";
+      v = [-v[0], -v[1]];
+    } else if(tx < ty){
+      side = "vertical";
+      v = [-v[0], v[1]];
+    } else {
+      side = "horizontal";
+      v = [v[0], -v[1]];
+    }
+
+    pts.push([p[0], p[1]]);
+    sides.push(side);
+  }
+  return {pts, sides};
+}
+
+function unfoldedPointsFromHits(a, b, pts, sides){
+  let rx = 0, ry = 0;
+  const U = [];
+  U.push([pts[0][0], pts[0][1]]);
+
+  for(let k=1; k<=sides.length; k++){
+    const [x,y] = pts[k];
+    const ux = rx*a + (rx%2===0 ? x : (a - x));
+    const uy = ry*b + (ry%2===0 ? y : (b - y));
+    U.push([ux, uy]);
+
+    const side = sides[k-1];
+    if(side==="vertical") rx += 1;
+    else if(side==="horizontal") ry += 1;
+    else if(side==="corner"){ rx += 1; ry += 1; }
+  }
+  return U;
+}
+
+function rectOutline(a, b, x0, y0){
+  return {
+    xs: [x0, x0+a, x0+a, x0, x0],
+    ys: [y0, y0, y0+b, y0+b, y0]
+  };
+}
+
+function buildArc(points){
+  const segL = [];
+  const sCum = [0];
+  let s = 0;
+  for(let i=0; i<points.length-1; i++){
+    const dx = points[i+1][0]-points[i][0];
+    const dy = points[i+1][1]-points[i][1];
+    const L = Math.hypot(dx,dy);
+    segL.push(L);
+    s += L;
+    sCum.push(s);
+  }
+  return {sCum, segL, total: s};
+}
+
+function pointOnPolyline(points, sCum, segL, dist){
+  const total = sCum[sCum.length-1];
+  dist = Math.max(0, Math.min(total, dist));
+
+  // idx = rightmost sCum <= dist
+  let idx = 0;
+  for(let i=0; i<sCum.length-1; i++){
+    if(sCum[i+1] <= dist) idx = i+1;
+    else break;
+  }
+  idx = Math.max(0, Math.min(segL.length-1, idx));
+
+  const s0 = sCum[idx];
+  const L = segL[idx] > 0 ? segL[idx] : 1;
+  const t = (dist - s0)/L;
+
+  const A = points[idx];
+  const B = points[idx+1];
+  const p = [A[0] + t*(B[0]-A[0]), A[1] + t*(B[1]-A[1])];
+
+  return {idx, frac: t, p};
+}
+
+/* =======================
+   Drawing utilities
+   ======================= */
+function makeView(canvas, worldBounds){
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  const {xmin, xmax, ymin, ymax} = worldBounds;
+
+  // keep aspect and add padding already in bounds
+  const sx = W/(xmax-xmin);
+  const sy = H/(ymax-ymin);
+  const s = Math.min(sx, sy);
+
+  // center
+  const cx = (xmin+xmax)/2, cy = (ymin+ymax)/2;
+  const px = W/2, py = H/2;
+
+  function toCanvas(P){
+    const x = (P[0]-cx)*s + px;
+    const y = py - (P[1]-cy)*s;
+    return [x,y];
+  }
+  function clear(){
+    ctx.clearRect(0,0,W,H);
+  }
+  return {ctx, toCanvas, clear, W, H};
+}
+
+function drawPolylinePartial(ctx, toCanvas, pts, idx, frac, segColors, lineWidth=3){
+  // draw full segments < idx
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  for(let i=0; i<pts.length-1; i++){
+    const A = pts[i], B = pts[i+1];
+    let f = 0;
+    if(i < idx) f = 1;
+    else if(i === idx) f = Math.max(0, Math.min(1, frac));
+    else f = 0;
+
+    if(f <= 0) continue;
+
+    const P = (f >= 1) ? B : [A[0] + f*(B[0]-A[0]), A[1] + f*(B[1]-A[1])];
+
+    const [ax,ay] = toCanvas(A);
+    const [px,py] = toCanvas(P);
+
+    ctx.beginPath();
+    ctx.strokeStyle = segColors[i % segColors.length];
+    ctx.lineWidth = lineWidth;
+    ctx.moveTo(ax,ay);
+    ctx.lineTo(px,py);
+    ctx.stroke();
+  }
+}
+
+function drawRect(ctx, toCanvas, a, b, x0, y0, strokeStyle="#000", lineWidth=2){
+  const {xs, ys} = rectOutline(a,b,x0,y0);
+  ctx.beginPath();
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = lineWidth;
+  for(let i=0; i<xs.length; i++){
+    const [cx,cy] = toCanvas([xs[i], ys[i]]);
+    if(i===0) ctx.moveTo(cx,cy);
+    else ctx.lineTo(cx,cy);
+  }
+  ctx.stroke();
+}
+
+function drawDot(ctx, toCanvas, p, color="red", r=5){
+  const [x,y] = toCanvas(p);
+  ctx.beginPath();
+  ctx.fillStyle = color;
+  ctx.arc(x,y,r,0,Math.PI*2);
+  ctx.fill();
+}
+
+/* =======================
+   Main (period-4 setup)
+   ======================= */
+const a = 2.0, b = 1.0;
+const p0 = [a/4, 0.0];
+const v0 = [a, b];
+const nHits = 4;
+
+const sim = simulateRectHits(a,b,p0,v0,nHits);
+const pts = sim.pts;
+const sides = sim.sides;
+const U = unfoldedPointsFromHits(a,b,pts,sides);
+
+// status text
+const returned = (Math.hypot(pts[pts.length-1][0]-p0[0], pts[pts.length-1][1]-p0[1]) < 1e-9);
+document.getElementById("status").textContent =
+  `Returned to start? ${returned}   |   Walls hit: ${JSON.stringify(sides)}`;
+
+// arcs
+const arcO = buildArc(pts);
+const arcU = buildArc(U);
+
+// tile reveal order (same logic as python)
+const tileForSegment = [];
+for(let i=0; i<U.length-1; i++){
+  const mid = [(U[i][0]+U[i+1][0])*0.5, (U[i][1]+U[i+1][1])*0.5];
+  const ti = Math.floor(mid[0]/a);
+  const tj = Math.floor(mid[1]/b);
+  tileForSegment.push([ti,tj]);
+}
+const seen = new Map();
+const tileOrder = [];
+for(let i=0; i<tileForSegment.length; i++){
+  const key = tileForSegment[i].join(",");
+  if(!seen.has(key)){
+    seen.set(key, i);
+    tileOrder.push(tileForSegment[i]);
+  }
+}
+
+// bounds
+function boundsFromPoints(P, padX, padY){
+  let xmin=Infinity, ymin=Infinity, xmax=-Infinity, ymax=-Infinity;
+  for(const p of P){
+    xmin = Math.min(xmin,p[0]); ymin = Math.min(ymin,p[1]);
+    xmax = Math.max(xmax,p[0]); ymax = Math.max(ymax,p[1]);
+  }
+  return {xmin: xmin-padX, xmax: xmax+padX, ymin: ymin-padY, ymax: ymax+padY};
+}
+const leftBounds = boundsFromPoints([[0,0],[a,b]], 0.25*a, 0.25*b);
+const rightBounds = boundsFromPoints(U, 0.6*a, 0.6*b);
+
+const cLeft  = document.getElementById("cLeft");
+const cRight = document.getElementById("cRight");
+const viewL = makeView(cLeft, leftBounds);
+const viewR = makeView(cRight, rightBounds);
+
+// segment colors (tab10-ish)
+const segColors = ["#1f77b4","#ff7f0e","#2ca02c","#d62728","#9467bd","#8c564b","#e377c2","#7f7f7f","#bcbd22","#17becf"];
+
+// animation params
+const speed = 0.9;
+const fps = 30;
+const total = arcO.total;
+const T = total / speed;
+const framesPerCycle = Math.ceil(T * fps);
+
+let startTime = null;
+
+function drawFrame(frame){
+  const t = (frame % framesPerCycle) / fps;
+  const dist = speed * t;
+
+  const o = pointOnPolyline(pts, arcO.sCum, arcO.segL, dist);
+  const u = pointOnPolyline(U,   arcU.sCum, arcU.segL, dist);
+
+  const idx = o.idx;
+  const frac = o.frac;
+
+  // which tiles to show
+  // show tile (ti,tj) if seenIndex <= idx
+  viewR.clear();
+  viewL.clear();
+
+  // left: rectangle outline
+  drawRect(viewL.ctx, viewL.toCanvas, a,b, 0,0, "#000", 2);
+
+  // right: base rectangle at origin (like your python)
+  drawRect(viewR.ctx, viewR.toCanvas, a,b, 0,0, "#000", 2);
+
+  // right: revealed tiles
+  for(const [ti,tj] of tileOrder){
+    const key = `${ti},${tj}`;
+    const first = seen.get(key);
+    if(first <= idx){
+      drawRect(viewR.ctx, viewR.toCanvas, a,b, ti*a, tj*b, "#777", 2);
+    }
+  }
+
+  // polylines (partial, per-segment colors)
+  drawPolylinePartial(viewL.ctx, viewL.toCanvas, pts, idx, frac, segColors, 3);
+  drawPolylinePartial(viewR.ctx, viewR.toCanvas, U,   idx, frac, segColors, 3);
+
+  // start markers
+  drawDot(viewL.ctx, viewL.toCanvas, p0, "red", 5);
+  drawDot(viewR.ctx, viewR.toCanvas, U[0], "red", 5);
+
+  // moving dots
+  drawDot(viewL.ctx, viewL.toCanvas, o.p, "red", 5);
+  drawDot(viewR.ctx, viewR.toCanvas, u.p, "red", 5);
+}
+
+function animate(ts){
+  if(startTime === null) startTime = ts;
+  const elapsed = (ts - startTime) / 1000;
+  const frame = Math.floor(elapsed * fps);
+  drawFrame(frame);
+  requestAnimationFrame(animate);
+}
+
+// kick off
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
